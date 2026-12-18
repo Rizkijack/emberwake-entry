@@ -1,79 +1,137 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// paddle could move, keep clear of blocks, chase the lowest coin when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_BLOCK } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// The staged scenes behind ?shot=title|table|victory|defeat. Each one plays the real rules
+// forward with a simple Wanderer policy and the Warden's own brain, then freezes at a moment
+// worth showing. A seed search inside each scene keeps it deterministic and always on-message:
+// the same seed always stages the same frame, and the frame always has what it is for.
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the blocks speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the paddle and a block. */
-const MARGIN = 10;
+import { DUEL } from './config.js';
+import { createMatch, nextActor, play, brace, resolve, cardValue, wouldResonate, SIDE_PLAYER, SIDE_WARDEN } from './engine.js';
+import { chooseWardenAction } from './ai.js';
+import { describe } from './log.js';
+import { createRandom } from './rng.js';
 
-/** Seconds until moving in `direction` (-1, 0, 1) runs the paddle into a block; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_BLOCK) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
-    }
+/** A plain Wanderer policy: press a lead it can take, guard a clash it cannot. */
+function chooseWandererAction(match) {
+  const me = match.player;
+  const foe = match.warden;
+  const lead = me.total - foe.total;
+  if (me.hand.length === 0) return { type: 'brace' };
+  if (foe.braced && lead > 0) return { type: 'brace' };
+  let best = null;
+  for (const card of me.hand) {
+    const value = cardValue(match, card) * (wouldResonate(match, card) ? DUEL.resonance : 1);
+    const after = me.total + value;
+    const score = value + (after > foe.total ? 2 : 0) - card.value * 0.2;
+    if (best === null || score > best.score) best = { card, score, value };
   }
-  return Infinity;
+  if (foe.braced && lead < 0 && me.total + best.value <= foe.total) return { type: 'brace' };
+  if (lead < -7) return { type: 'brace' };
+  return { type: 'play', cardUid: best.card.uid };
 }
 
-/** Of the safe ways to move, the one toward the lowest coin (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let coin = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_BLOCK && (coin === null || item.y > coin.y)) coin = item;
+/** Apply one side's chosen action, returning the engine event (or null when it was refused). */
+function act(match, actor) {
+  const action = actor === SIDE_PLAYER ? chooseWandererAction(match) : chooseWardenAction(match);
+  if (action.type === 'play') return play(match, actor, action.cardUid);
+  return brace(match, actor);
+}
+
+/** Play the current clash to its settle, collecting the log lines. */
+function playClash(match, lines) {
+  for (let guard = 0; guard < 300 && match.phase === 'clash'; guard += 1) {
+    const actor = nextActor(match);
+    if (actor === null) {
+      const event = resolve(match);
+      if (event) lines.push(describe(event));
+      return;
+    }
+    const event = act(match, actor);
+    if (event) lines.push(describe(event));
   }
-  const target = coin === null ? FIELD.width / 2 : coin.x + coin.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
+}
+
+/** How much a frozen frame looks like a real duel in progress. */
+function tableauScore(match) {
+  const lastPlayer = match.player.played.at(-1) ?? null;
+  let score = 0;
+  if (lastPlayer && lastPlayer.resonance) score += 6;
+  if (match.player.played.length >= 2) score += 2;
+  if (match.warden.played.length >= 2) score += 2;
+  if (match.player.total > 0 && match.warden.total > 0) score += 2;
+  if (match.player.embers !== match.warden.embers) score += 1;
+  if (match.player.hand.length >= 3) score += 3;
+  else if (match.player.hand.length >= 2) score += 2;
+  if (match.warden.hand.length >= 2) score += 1;
+  if (match.player.total > match.warden.total) score += 1;
+  return score;
+}
+
+/** The Wanderer's most photogenic card: a resonating one first, then the highest value. */
+function bestPlayerCard(match) {
+  let best = match.player.hand[0];
+  let bestScore = -1;
+  for (const card of match.player.hand) {
+    const score = cardValue(match, card) + (wouldResonate(match, card) ? 6 : 0);
+    if (score > bestScore) {
+      best = card;
+      bestScore = score;
     }
   }
   return best;
 }
 
+/** Two settled clashes, then a few forced plays so both rows fill while both hands stay full. */
+function tableScene(seed) {
+  const match = createMatch(createRandom(seed));
+  const lines = [];
+  for (let clash = 0; clash < 2 && match.phase === 'clash'; clash += 1) playClash(match, lines);
+  if (match.phase !== 'clash') return null;
+  for (let move = 0; move < 4; move += 1) {
+    const actor = nextActor(match);
+    if (actor === null || match[actor].hand.length === 0) break;
+    if (actor === SIDE_PLAYER) {
+      const event = play(match, SIDE_PLAYER, bestPlayerCard(match).uid);
+      if (!event) break;
+      lines.push(describe(event));
+    } else {
+      const action = chooseWardenAction(match);
+      const event = action.type === 'play' ? play(match, SIDE_WARDEN, action.cardUid) : brace(match, SIDE_WARDEN);
+      if (!event) break;
+      lines.push(describe(event));
+    }
+  }
+  return { match, lines, score: tableauScore(match) };
+}
+
+/** The first seed whose finished duel has `wanted` as its winner. */
+function overScene(wanted, seedStart) {
+  for (let seed = seedStart; seed < seedStart + 400; seed += 1) {
+    const match = createMatch(createRandom(seed));
+    const lines = [];
+    while (match.phase === 'clash') playClash(match, lines);
+    if (match.winner === wanted) return { match, lines };
+  }
+  return null;
+}
+
 /**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
+ * Stage `name` from `seed`: {match, screen, lines, stance}. The best of a few seeds is taken for
+ * the table, so the frame is rich without being left to chance.
  */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
+export function stageShot(name, seed) {
+  if (name === 'title' || !name) return { match: null, screen: 'title', lines: [], stance: '' };
+  if (name === 'victory') {
+    const scene = overScene(SIDE_PLAYER, seed);
+    return { ...scene, screen: 'over', stance: '' };
   }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
+  if (name === 'defeat') {
+    const scene = overScene(SIDE_WARDEN, seed);
+    return { ...scene, screen: 'over', stance: '' };
   }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+  let best = null;
+  for (let offset = 0; offset < 24; offset += 1) {
+    const scene = tableScene(seed + offset);
+    if (scene !== null && (best === null || scene.score > best.score)) best = scene;
+  }
+  if (best === null) best = tableScene(seed) ?? { match: createMatch(createRandom(seed)), lines: [], score: 0 };
+  return { match: best.match, screen: 'table', lines: best.lines, stance: 'The Warden weighs its cards.' };
 }

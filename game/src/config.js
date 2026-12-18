@@ -1,61 +1,31 @@
-// Every tuning number and colour in one place. The playfield is a fixed 1280x720 logical area;
-// the renderer scales it to the window, so no rule below depends on the screen size.
+// Every tuning number of Emberwake in one place: the table's fixed logical size, the duel's
+// numbers, the deck's composition, the Warden's weights and the motion timings. The stage scales
+// to the window, so no rule below depends on the screen size.
 
-export const FIELD = { width: 1280, height: 720, groundY: 664 };
+/** The logical table the layout is drawn for; the stage scales it to fit the window. */
+export const TABLE = { width: 1280, height: 800 };
 
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
-
-export const PLAYER = {
-  width: 72,
-  height: 24,
-  speed: 560,
-  invulnerable: 1.5,
+export const DUEL = {
+  embers: 20, // life each side starts with
+  handSize: 5, // cards held
+  drawPerClash: 2, // cards drawn after each clash
+  resonance: 2, // multiplier for a card matching the last card's element
+  braceDamage: 0.5, // share of the difference a braced loser still takes
+  wardSoak: 3, // damage a Ward card soaks
+  logLines: 7, // lines kept in the battle log
 };
 
-export const LIVES = 3;
+/** Each element carries every value once, then the two court cards are added. */
+export const DECK = { values: [1, 2, 3, 4, 5], echoes: 1, wards: 1 };
 
-export const BLOCK = {
-  minWidth: 40,
-  maxWidth: 110,
-  height: 36,
-  speed: 240,
-  speedPerLevel: 30,
-  speedJitter: 90,
-  interval: 0.55,
-  intervalScale: 0.88,
-  minInterval: 0.14,
-  dodgePoints: 1,
+export const AI = {
+  overtakeBonus: 1.6, // weight of actually passing the other side's total
+  cardCost: 0.35, // weight of spending a card's own value
+  wardValue: 1.2, // the Warden likes a ward a little more than its blank face
+  braceAheadBy: 3, // it may settle a clash it leads by this much
+  braceBehindBy: 7, // it gives a clash up when this far behind
+  holdChance: 0.45, // chance it settles a comfortable lead
 };
 
-export const COIN = {
-  size: 24,
-  speed: 190,
-  speedPerLevel: 14,
-  interval: 1.4,
-  intervalJitter: 0.8,
-  points: 10,
-};
-
-/** Seconds of play per level, and the last level: speeds and spawn rates stop growing there. */
-export const LEVEL = { seconds: 12, max: 12 };
-
-/** How many falling things can exist at once; the pool is allocated once, at boot. */
-export const POOL_SIZE = 64;
-
-export const PALETTE = {
-  backdrop: '#11141b',
-  sky: '#1b1f2a',
-  ground: '#2a3040',
-  player: '#4fc3f7',
-  block: '#e5534b',
-  coin: '#f2c94c',
-  panel: '#252b38',
-  text: '#eef1f5',
-  muted: '#8b93a3',
-};
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the best score is kept between visits (this browser only). */
-export const BEST_KEY = 'block-dodger.best';
+/** Milliseconds: dealing, a card flying to the clash, a flip, the clash settling, a hit. */
+export const MOTION = { deal: 70, fly: 280, flip: 320, resolve: 650, damage: 480, sparks: 900 };

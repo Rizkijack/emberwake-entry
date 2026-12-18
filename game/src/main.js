@@ -1,134 +1,202 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// Boot and the beat of a duel: the title, the table, the Warden's turns and the end screen.
+// ?shot=title|table|victory|defeat stages a scene for a screenshot instead of a live duel.
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+import { MOTION } from './config.js';
+import { createMatch, nextActor, play, brace, resolve } from './engine.js';
+import { chooseWardenAction, stanceText } from './ai.js';
+import { describe } from './log.js';
+import { createRandom } from './rng.js';
+import { createView } from './render.js';
+import { createAudio } from './audio.js';
+import { createInput } from './input.js';
+import { sparkBurst, floatDamage, shakeTable, verdict, wait } from './animate.js';
+import { stageShot } from './shots.js';
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+let seed = Number.isInteger(seedParam) ? seedParam : Date.now() >>> 0;
 
-const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const view = createView(document);
+const audio = createAudio();
+const R = view.refs;
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
+let match = null;
+let busy = false;
+let screen = 'title';
+let previousScreen = 'title';
+
+/** Redraw everything the match decides, for the side whose turn it is. */
+function refresh() {
+  const actor = nextActor(match);
+  view.renderPlayerHand(match, { onPlay: playerPlay, interactive: actor === 'player' && !busy });
+  view.renderWardenHand(match);
+  view.renderClash(match);
+  view.renderHud(match, { actor });
+}
+
+/** The sound and the flourish of one event; call after the redraw so the new card is in place. */
+function flourish(event) {
+  if (event.type === 'play') {
+    audio.card();
+    if (event.resonance) {
+      audio.resonance();
+      verdict(R.table, 'Resonance');
+      sparkBurst((event.side === 'player' ? R.playerPlayed : R.wardenPlayed).lastElementChild, 14);
+    }
+  } else if (event.type === 'brace') {
+    audio.brace();
   }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+/** Settle the clash on the table: keep the final totals up, show the hit, then sweep. */
+async function settleClash() {
+  await wait(420);
+  const event = resolve(match);
+  if (!event) return;
+  view.pushLog(describe(event));
+  view.renderHud(match, { actor: nextActor(match) });
+  if (event.winner === null) {
+    verdict(R.table, 'Standoff');
+  } else {
+    audio.hit();
+    shakeTable(R.table);
+    if (event.damage > 0) floatDamage(event.loser === 'player' ? R.playerCount : R.wardenCount, `-${event.damage}`);
+    verdict(R.table, event.winner === 'player' ? 'Clash won' : 'Clash lost');
+  }
+  await wait(1150);
+  refresh();
+  if (match.phase === 'over') endMatch();
+}
+
+/** Let the Warden take its turns, then settle the clash once both have braced. */
+async function settle() {
+  for (let guard = 0; guard < 100; guard += 1) {
+    if (match.phase !== 'clash') return;
+    const actor = nextActor(match);
+    if (actor === null) {
+      await settleClash();
+      if (match.phase === 'over') return;
+      continue;
+    }
+    if (actor !== 'warden') return;
+    await wait(520);
+    const action = chooseWardenAction(match);
+    view.setWardenStance(stanceText(action.stance));
+    const event = action.type === 'play' ? play(match, 'warden', action.cardUid) : brace(match, 'warden');
+    if (!event) return;
+    refresh();
+    flourish(event);
+    await wait(MOTION.fly);
   }
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
+/** One of the Wanderer's actions, then everything that follows from it. */
+async function playerAct(take) {
+  if (busy || screen !== 'table' || match === null || nextActor(match) !== 'player') return;
+  busy = true;
+  const event = take();
+  if (event) {
+    refresh();
+    flourish(event);
+    await wait(MOTION.fly);
+    await settle();
   }
-  requestAnimationFrame(paint);
+  busy = false;
+  if (match.phase === 'clash') refresh();
 }
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  announce('Block Dodger. Press Space or click to start.');
-  requestAnimationFrame(frame);
+function playerPlay(uid) {
+  playerAct(() => play(match, 'player', uid));
 }
 
-if (shot) runShot(shot);
-else runGame();
+function playerBrace() {
+  playerAct(() => brace(match, 'player'));
+}
+
+function endMatch() {
+  screen = 'over';
+  view.showOver(match);
+  if (match.winner === 'player') audio.win();
+  else audio.lose();
+}
+
+function newMatch() {
+  match = createMatch(createRandom(seed));
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  busy = false;
+  screen = 'table';
+  view.clearLog();
+  view.showScreen('table');
+  view.setWardenStance('The Warden watches.');
+  refresh();
+  view.pushLog('The court opens: twenty embers a side.');
+}
+
+function openRules() {
+  previousScreen = screen;
+  screen = 'rules';
+  view.showScreen('rules');
+}
+
+function closeRules() {
+  screen = previousScreen;
+  view.showScreen(screen === 'table' ? 'table' : 'title');
+}
+
+createInput({
+  onNumber(index) {
+    if (screen !== 'table' || match === null) return;
+    const card = match.player.hand[index];
+    if (card) playerPlay(card.uid);
+  },
+  onBrace() {
+    if (screen === 'title' || screen === 'over') newMatch();
+    else if (screen === 'table') playerBrace();
+  },
+  onConfirm() {
+    if (screen === 'title' || screen === 'over') newMatch();
+  },
+  onRules() {
+    if (screen === 'rules') closeRules();
+    else if (screen === 'table' || screen === 'title') openRules();
+  },
+});
+
+document.getElementById('start-button').addEventListener('click', () => newMatch());
+document.getElementById('again-button').addEventListener('click', () => newMatch());
+document.getElementById('brace-button').addEventListener('click', () => playerBrace());
+document.getElementById('rules-button').addEventListener('click', () => openRules());
+document.getElementById('title-rules-button').addEventListener('click', () => openRules());
+document.getElementById('rules-close-button').addEventListener('click', () => closeRules());
+
+/** A staged screenshot frame: draw the scene, and once it has painted twice, say it is ready. */
+function runShot() {
+  const scene = stageShot(shot, seed);
+  if (scene.screen === 'title') {
+    view.renderTitleFan();
+    view.showScreen('title');
+  } else {
+    match = scene.match;
+    view.showScreen('table');
+    refresh();
+    for (const line of scene.lines) view.pushLog(line);
+    if (scene.stance) view.setWardenStance(scene.stance);
+    if (scene.screen === 'over') {
+      screen = 'over';
+      view.showOver(match);
+    }
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => { window.__shotReady = true; }));
+}
+
+view.scaleTo(window.innerWidth, window.innerHeight);
+window.addEventListener('resize', () => view.scaleTo(window.innerWidth, window.innerHeight));
+
+if (shot) {
+  runShot();
+} else {
+  view.renderTitleFan();
+  view.showScreen('title');
+  screen = 'title';
+}

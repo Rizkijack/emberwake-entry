@@ -1,0 +1,257 @@
+/* Card faces, backs and the motion they carry: the deal, a card landing in the clash, a
+   resonance flash, sparks, floating damage. One card is a button with an aspect ratio; its
+   element sets --el-ink and --el-glow, and every face detail reads from those. */
+
+.card {
+  --card-w: 104px;
+  --el-ink: #8a6d3b;
+  --el-glow: #d8b25a;
+  position: relative;
+  width: var(--card-w);
+  aspect-ratio: 5 / 7;
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  perspective: 900px;
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.card:disabled { cursor: default; }
+
+.card-face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: 9px;
+  background:
+    radial-gradient(120% 100% at 50% 0%, #fdf8ec 0%, #f3e8d0 55%, #e7d5b2 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.7) inset,
+    0 8px 16px rgba(0, 0, 0, 0.45),
+    0 1px 3px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+/* the double frame: a thin ink rule inside an element-tinted edge */
+.card-face::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--el-ink) 55%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(255, 252, 240, 0.6);
+  pointer-events: none;
+}
+
+.card-glyph {
+  position: absolute;
+  left: 50%; top: 47%;
+  width: 54%;
+  height: auto;
+  transform: translate(-50%, -50%);
+  color: var(--el-ink);
+  opacity: 0.92;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.55));
+}
+
+.card-name {
+  position: absolute;
+  left: 0; right: 0; bottom: 7px;
+  text-align: center;
+  font-family: var(--serif);
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--el-ink) 80%, #2a2318);
+}
+
+.card-pip {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  font-family: var(--serif);
+  color: var(--el-ink);
+  line-height: 1;
+}
+.card-pip b { font-size: 17px; font-weight: 700; }
+.card-pip .glyph { width: 11px; height: 11px; }
+.card-pip-tl { left: 7px; top: 6px; }
+.card-pip-br { right: 7px; bottom: 6px; transform: rotate(180deg); }
+
+/* element tints */
+.card-ember { --el-ink: #b23a12; --el-glow: #ff8a4c; }
+.card-tide { --el-ink: #1d4ed8; --el-glow: #5bb8ff; }
+.card-thorn { --el-ink: #1a6b3c; --el-glow: #7ed957; }
+.card-court { --el-ink: #6b4f1d; --el-glow: #d8b25a; }
+
+/* a played card in the clash is a little smaller and never clickable */
+.card-clash { --card-w: 82px; cursor: default; }
+.card-hand-warden { --card-w: 74px; cursor: default; }
+.card-fan { --card-w: 148px; cursor: default; }
+
+/* value chip: what the card is worth after resonance or an Echo copy */
+.value-chip {
+  position: absolute;
+  right: -7px; top: -7px;
+  min-width: 24px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe6b0, #d8a94a);
+  color: #2a1d08;
+  font-family: var(--serif);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  animation: chip-pop 320ms cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.value-chip.resonant {
+  background: linear-gradient(180deg, #fff2c8, #ffb347);
+  box-shadow: 0 0 16px rgba(255, 179, 71, 0.8);
+}
+
+/* ---- card backs --------------------------------------------------------- */
+
+.card-back .card-face {
+  background:
+    radial-gradient(90% 70% at 50% 30%, #22304a 0%, #131c2c 55%, #0b111b 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(216, 178, 90, 0.4),
+    inset 0 0 26px rgba(0, 0, 0, 0.65),
+    0 8px 16px rgba(0, 0, 0, 0.45);
+}
+.card-back .card-face::before {
+  inset: 4px;
+  border: 1px solid rgba(216, 178, 90, 0.45);
+  box-shadow: inset 0 0 0 3px rgba(9, 14, 22, 0.9), inset 0 0 0 4px rgba(216, 178, 90, 0.22);
+}
+.card-back .back-sigil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(216, 178, 90, 0.75);
+  font-size: 26px;
+  text-shadow: 0 0 14px rgba(216, 178, 90, 0.4);
+}
+
+/* ---- hands -------------------------------------------------------------- */
+
+.hand {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 10px;
+  min-height: 152px;
+  padding: 6px 0 2px;
+}
+.hand-warden { min-height: 108px; align-items: center; }
+
+.hand-player .card.is-new { animation: deal-in 420ms cubic-bezier(0.2, 1.2, 0.4, 1) backwards; animation-delay: calc(var(--i, 0) * 70ms); }
+.hand-player .card:not(:disabled):hover { transform: translateY(-12px) rotate(-0.5deg); filter: drop-shadow(0 14px 18px rgba(0, 0, 0, 0.45)); }
+.hand-player .card:not(:disabled):focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.hand-player .card.is-selected { transform: translateY(-12px); }
+.hand-player .card:disabled { opacity: 0.55; filter: saturate(0.7); }
+
+@keyframes deal-in {
+  from { opacity: 0; transform: translate(0, 46px) scale(0.7) rotate(4deg); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---- a card landing in the clash ---------------------------------------- */
+
+.card-land { animation: card-land 300ms cubic-bezier(0.2, 1.1, 0.3, 1) backwards; }
+.card-land.from-warden { animation-name: card-land-warden; }
+@keyframes card-land-warden {
+  from { opacity: 0.4; transform: translateY(-46px) scale(0.8) rotateY(50deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes card-land {
+  from { opacity: 0.4; transform: translateY(46px) scale(0.8) rotateY(-50deg); }
+  to { opacity: 1; transform: none; }
+}
+
+.card-clash.resonated .card-face {
+  animation: resonate 700ms ease-out;
+}
+@keyframes resonate {
+  0% { box-shadow: 0 0 0 0 rgba(255, 179, 71, 0.9), 0 8px 16px rgba(0, 0, 0, 0.45); }
+  60% { box-shadow: 0 0 0 10px rgba(255, 179, 71, 0), 0 8px 16px rgba(0, 0, 0, 0.45); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 179, 71, 0), 0 8px 16px rgba(0, 0, 0, 0.45); }
+}
+
+/* ---- effects ------------------------------------------------------------ */
+
+.spark {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--spark-color, #ffcf7a);
+  box-shadow: 0 0 10px var(--spark-color, #ffcf7a);
+  pointer-events: none;
+  animation: spark-fly var(--spark-life, 800ms) ease-out forwards;
+}
+@keyframes spark-fly {
+  from { opacity: 1; transform: translate(0, 0) scale(1); }
+  to { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -40px)) scale(0.2); }
+}
+
+.float-damage {
+  position: absolute;
+  z-index: 30;
+  font-family: var(--serif);
+  font-size: 34px;
+  font-weight: 700;
+  pointer-events: none;
+  animation: float-up 900ms ease-out forwards;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+.float-damage.hurt { color: #ff7a5c; }
+.float-damage.heal { color: #8fe3a2; }
+
+@keyframes float-up {
+  0% { opacity: 0; transform: translateY(8px) scale(0.7); }
+  20% { opacity: 1; transform: translateY(0) scale(1.1); }
+  100% { opacity: 0; transform: translateY(-52px) scale(1); }
+}
+
+.shake { animation: table-shake 320ms ease-in-out; }
+@keyframes table-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translate(-6px, 2px) rotate(-0.3deg); }
+  45% { transform: translate(5px, -2px) rotate(0.25deg); }
+  70% { transform: translate(-3px, 1px); }
+  90% { transform: translate(2px, -1px); }
+}
+
+.verdict {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 25;
+  font-family: var(--serif);
+  font-size: 30px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #ffe0a8;
+  text-shadow: 0 0 24px rgba(255, 179, 71, 0.7);
+  pointer-events: none;
+  animation: verdict-in 900ms ease-out forwards;
+}
+@keyframes verdict-in {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+  25% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -72%) scale(1); }
+}
+
+@keyframes chip-pop {
+  from { transform: scale(0.4); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
