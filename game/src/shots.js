@@ -61,7 +61,9 @@ function tableauScore(match) {
   if (match.player.hand.length >= 3) score += 3;
   else if (match.player.hand.length >= 2) score += 2;
   if (match.warden.hand.length >= 2) score += 1;
-  if (match.player.total > match.warden.total) score += 1;
+  if (match.player.embers > match.warden.embers) score += 2;
+  if (match.player.embers <= 3) score -= 4;
+  if (match.player.total > match.warden.total) score += 2;
   return score;
 }
 
@@ -79,13 +81,13 @@ function bestPlayerCard(match) {
   return best;
 }
 
-/** Two settled clashes, then a few forced plays so both rows fill while both hands stay full. */
+/** One settled clash, then a few forced plays in the next so both rows fill and hands stay in view. */
 function tableScene(seed) {
   const match = createMatch(createRandom(seed));
   const lines = [];
-  for (let clash = 0; clash < 2 && match.phase === 'clash'; clash += 1) playClash(match, lines);
+  playClash(match, lines);
   if (match.phase !== 'clash') return null;
-  for (let move = 0; move < 4; move += 1) {
+  for (let move = 0; move < 3; move += 1) {
     const actor = nextActor(match);
     if (actor === null || match[actor].hand.length === 0) break;
     if (actor === SIDE_PLAYER) {

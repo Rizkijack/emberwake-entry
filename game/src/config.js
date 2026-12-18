@@ -6,7 +6,7 @@
 export const TABLE = { width: 1280, height: 800 };
 
 export const DUEL = {
-  embers: 20, // life each side starts with
+  embers: 16, // life each side starts with
   handSize: 5, // cards held
   drawPerClash: 2, // cards drawn after each clash
   resonance: 2, // multiplier for a card matching the last card's element

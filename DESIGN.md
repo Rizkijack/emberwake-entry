@@ -32,6 +32,8 @@ card game at thumbnail size: element shown by colour **and** glyph shape.
    (flame, droplet, leaf), ornate card frames, no borrowed names or art.
 5. Structure → one job per module under `game/src/` (see below).
 
+Evidence: a duel in the browser at 1280x800, played and captured with a headless Chrome driven over CDP (the stage scales to the window).
+
 ## File layout
 ```
 main.ts                 copies game/ + screenshots/ to /output, writes dossier.json
