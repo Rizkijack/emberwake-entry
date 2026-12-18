@@ -1,0 +1,6 @@
+node_modules/
+out/
+*.log
+wallet.json
+.makefun/credentials
+.makefun/*.pid
